@@ -102,6 +102,18 @@ server.get = function (path, request) {
         } else {
             server.sendResponse(profile, "application/json", 200);
         }
+    } else if (path == "/api/participants") {
+        var profile = server.oauthSessionGet();
+
+        if (profile == null) {
+            server.sendResponse("Sign in required.", "text/plain", 401);
+        } else {
+            server.sendResponse(
+                stringifyJSON(participantInfo),
+                "application/json",
+                200
+            );
+        }
     } else {
         server.sendResponse("Not found.", "text/plain", 404);
     }
@@ -110,8 +122,15 @@ server.get = function (path, request) {
 
 server.post = function (path, request) {
     server.addHeader("Cache-Control: no-store");
-    if (path == "/logout") {
-        if (server.getHeader("Origin") != baseUrl) {
+        if (path == "/logout") {
+        var logoutOrigin = server.getHeader("Origin");
+
+        var validLogoutOrigin = logoutOrigin == baseUrl ||
+            (logoutOrigin == "http://localhost:8080" &&
+            server.getHeader("Sec-Fetch-Site") == "same-origin" &&
+            server.getHeader("X-LinkRoom-Action") == "logout");
+
+        if (!validLogoutOrigin) {
             server.sendResponse("Invalid request origin.", "text/plain", 403);
         } else {
             var sessionId = server.getCookie("bsl_session");
@@ -135,10 +154,49 @@ server.post = function (path, request) {
 };
 
 server.onConnect = function (clientId, path) {
+    print("DEBUG: WebSocket connection received");
+
     var profileJson = server.oauthSessionGet();
-    if (path != "/signal" || server.getHeader("Origin") != baseUrl || profileJson == null) {
+
+    print("Request path: " + path);
+    print("Expected origin: " + baseUrl);
+
+    var actualOrigin = server.getHeader("Origin");
+
+    if (actualOrigin == null) {
+        print("Actual origin: MISSING");
+    } else {
+        print("Actual origin: [" + actualOrigin + "]");
+    }
+
+    if (path == "/signal") {
+        print("DEBUG: Path valid");
+    } else {
+        print("DEBUG: Invalid path");
+    }
+
+    if (server.getHeader("Origin") == baseUrl) {
+        print("DEBUG: Origin valid");
+    } else {
+        print("DEBUG: Origin mismatch");
+    }
+
+    if (profileJson == null) {
+        print("DEBUG: Session missing");
+    } else {
+        print("DEBUG: Session valid");
+    }
+
+    var origin = server.getHeader("Origin");
+
+    var validOrigin = origin == baseUrl ||
+                    origin == "http://localhost:8080";
+
+    if (path != "/signal" || !validOrigin || profileJson == null) {
+        print("DEBUG: Connection rejected");
         server.close(clientId);
     } else {
+        print("DEBUG: Connection accepted");
         var profile = parseJSON(profileJson);
         var name = profileField(profile, "name");
         if (name.type != "string" || name == "") {
