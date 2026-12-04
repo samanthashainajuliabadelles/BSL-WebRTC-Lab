@@ -1,0 +1,20 @@
+# OAuth credentials and private configuration
+config.bzg
+.env
+.env.*
+client_secret*.json
+
+# SSL/TLS certificates and private keys
+cert/
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Operating system and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Temporary files
+*.log
