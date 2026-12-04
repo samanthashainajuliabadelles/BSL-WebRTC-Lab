@@ -46,7 +46,7 @@ function finishLogin(tokenUrl, clientId, clientSecret, redirectUri, profileUrl) 
     }
     server.oauthSessionClear();
     server.addHeader("Set-Cookie: bsl_session=" + sessionId +
-        "; Path=/; Max-Age=3600; HttpOnly; Secure; SameSite=Lax");
+        "; Path=/; Max-Age=14400; HttpOnly; Secure; SameSite=Lax");
     server.redirect("/");
 }
 
@@ -232,7 +232,10 @@ server.onData = function (message, clientId) {
             return;
         }
         var kind = profileField(incoming, "kind");
-        if (kind == "signal") {
+
+        if (kind == "ping") {
+            server.send(clientId, stringifyJSON({kind: "pong"}));
+        } else if (kind == "signal") {
             var target = profileField(incoming, "target");
             var data = profileField(incoming, "data");
             if (target.type == "number" && target >= 0 && target < maxParticipants &&

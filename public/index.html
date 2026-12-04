@@ -1648,33 +1648,29 @@
     .reaction-float {
       position: absolute;
       z-index: 5;
-      left: 50%;
-      top: 55%;
-      transform: translate(-50%, -50%);
+      top: 20px;
+      right: 20px;
       pointer-events: none;
       font-size: clamp(27px, 4vw, 58px);
       animation: floatReaction 2.5s ease-out forwards;
-      filter: drop-shadow(0 2px 6px #0004)
+      filter: drop-shadow(0 2px 6px #0004);
     }
 
     @keyframes floatReaction {
       0% {
-        opacity: 0;
-        transform: translate(-50%, -10%) scale(.65)
+          opacity: 0;
+          transform: translateY(15px) scale(.65);
       }
-
       15% {
-        opacity: 1;
-        transform: translate(-50%, -45%) scale(1.1)
+          opacity: 1;
+          transform: translateY(0) scale(1.1);
       }
-
       75% {
-        opacity: 1
+          opacity: 1;
       }
-
       100% {
-        opacity: 0;
-        transform: translate(-50%, -140%) scale(.9)
+          opacity: 0;
+          transform: translateY(-15px) scale(.9);
       }
     }
 
@@ -2346,13 +2342,18 @@
               controlslist="nodownload noplaybackrate noremoteplayback nofullscreen"></video>
             <div class="tile-fallback"><span class="avatar">Y</span><span id="preview-label">Camera is off</span></div>
             <span class="preview-name" id="preview-name">You</span>
-            <div class="lobby-controls"><button id="preview-mic" type="button" aria-pressed="false"
-                aria-label="Turn microphone on"><svg class="icon">
-                  <use href="#i-mic-off" />
-                </svg></button><button id="preview-camera" type="button" aria-pressed="false"
+            <div class="lobby-controls">
+              <button id="preview-camera" type="button" aria-pressed="false"
                 aria-label="Turn camera on"><svg class="icon">
                   <use href="#i-video-off" />
-                </svg></button></div>
+                </svg>
+              </button>
+              <button id="preview-mic" type="button" aria-pressed="false"
+                aria-label="Turn microphone on"><svg class="icon">
+                  <use href="#i-mic-off" />
+                </svg>
+              </button>
+            </div>
           </div>
           <div id="lobby-device-slot">
             <div id="device-settings">
@@ -2497,6 +2498,7 @@
 
     let stream = null;
     let socket = null;
+    let heartbeatTimer = null;
     const participants = new Map();
     let selfId = null;
     let selfUser = null;
@@ -2861,7 +2863,9 @@
       return participant;
     }
     function cleanup(message) {
-      generation++; joining = false;
+      stopHeartbeat();
+      generation++; 
+      joining = false;
       if (socket) {
         socket.onclose = null;
         socket.close();
@@ -2880,6 +2884,26 @@
       audioToggle.disabled = false; $("preview-camera").disabled = false; $("preview-mic").disabled = false;
       setChatReady(false);
       setStatus(message); chatLog.replaceChildren(); renderEmptyChat(); refreshRoster();
+    }
+    function stopHeartbeat() {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+
+    function startHeartbeat() {
+      stopHeartbeat();
+
+      heartbeatTimer = setInterval(() => {
+          if (
+              selfId !== null &&
+              socket &&
+              socket.readyState === WebSocket.OPEN
+          ) {
+              socket.send(JSON.stringify({
+                  kind: "ping"
+              }));
+          }
+      }, 20000);
     }
     function send(data) {
       if (!socket || socket.readyState !== WebSocket.OPEN) throw new Error("Signaling disconnected");
@@ -2927,9 +2951,15 @@
       const message = JSON.parse(text);
       if (message.kind === "self") {
         selfId = message.id;
-        selfUser = message.user; joining = false; setChatReady(true);
+        selfUser = message.user; 
+        joining = false; 
+        setChatReady(true);
+        startHeartbeat();
         updateLocalTile();
         setStatus("Waiting for participants...");
+        return;
+      }
+      if (message.kind === "pong") {
         return;
       }
       if (message.kind === "left") {
@@ -3022,9 +3052,13 @@
           });
         };
         socket.onerror = () => setStatus("Could not connect to the signaling server.");
-        socket.onclose = () => {
-          if (myGeneration === generation) cleanup("Signaling disconnected. The call may be full or your session may have expired.");
-        };
+        socket.onclose = (event) => {
+          console.log("WebSocket closed:", event.code);
+
+          if (myGeneration === generation) {
+              cleanup("Meeting connection interrupted. Please rejoin the call.");
+          }
+       };
       } catch (error) {
         console.error("Could not start call:", error);
         if (myGeneration === generation) cleanup("Could not access the selected devices or start signaling.");
