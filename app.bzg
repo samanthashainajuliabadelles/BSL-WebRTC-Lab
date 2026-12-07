@@ -238,7 +238,13 @@ server.onConnect = function (clientId, path) {
 
 server.onData = function (message, clientId) {
     if (participantSessions[clientId] != null) {
-        var incoming = parseJSON(message);
+        var incoming = null;
+        try {
+            incoming = parseJSON(message);
+        } catch (error) {
+            print("[signal] invalid JSON frame; bytes=" + message.size);
+            return;
+        }
         if (incoming.type != "object") {
             return;
         }
@@ -248,11 +254,18 @@ server.onData = function (message, clientId) {
             server.send(clientId, stringifyJSON({kind: "pong"}));
         } else if (kind == "signal") {
             var target = profileField(incoming, "target");
-            var data = profileField(incoming, "data");
+            // Relay opaque browser-encoded SDP/ICE/media payloads without parsing them.
+            var signalType = profileField(incoming, "signalType");
+            var payload = profileField(incoming, "payload");
             if (target.type == "number" && target >= 0 && target < maxParticipants &&
                 int(target) == target && target != clientId && participantSessions[target] != null &&
-                data.type == "object") {
-                server.send(target, stringifyJSON({kind: "signal", from: clientId, data: data}));
+                payload.type == "string" && payload.size > 0 && payload.size <= 64000 &&
+                signalType.type == "string" && (signalType == "offer" || signalType == "answer" ||
+                    signalType == "candidate" || signalType == "media" || signalType == "reaction")) {
+                print("[signal] " + signalType + " " + clientId + " -> " + target + " bytes=" + payload.size);
+                server.send(target, stringifyJSON({kind: "signal", from: clientId, signalType: signalType, payload: payload}));
+            } else {
+                print("[signal] rejected signal from client " + clientId + " (invalid target or payload)");
             }
         } else if (kind == "chat") {
             var text = profileField(incoming, "text");
@@ -274,5 +287,6 @@ server.onDisconnect = function (clientId) {
     gc();
 };
 
+print("LinkRoom media signaling v2 (opaque payloads)");
 print("Open " + baseUrl);
 server.run();

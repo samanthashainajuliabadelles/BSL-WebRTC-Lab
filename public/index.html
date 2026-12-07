@@ -2198,6 +2198,72 @@
         transform: none
       }
     }
+
+    /* ---- Meet-style adaptive video grid ----
+       The meeting screen keeps one fixed size (it fits the browser window).
+       As people join, every tile shrinks so the whole group stays visible.
+       Tile sizes are computed by layoutTiles() and passed in as --tile-w / --tile-h. */
+    @media (min-width: 951px) {
+      #meeting-workspace:not([hidden]) {
+        flex: none;
+        height: calc(100vh - 74px);
+        height: calc(100dvh - 74px);
+        min-height: 0;
+        padding-bottom: 16px
+      }
+
+      #meeting-workspace .layout {
+        flex: 1;
+        min-height: 0
+      }
+
+      #meeting-workspace .stage {
+        min-height: 0;
+        height: 100%
+      }
+
+      #meeting-workspace .chat {
+        min-height: 0;
+        max-height: none;
+        height: 100%
+      }
+    }
+
+    @media (max-width: 950px) {
+      #meeting-workspace .stage {
+        height: calc(100vh - 170px);
+        height: calc(100dvh - 170px);
+        min-height: 340px
+      }
+    }
+
+    .videos,
+    .videos[data-count] {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+      align-content: center;
+      grid-template-columns: none;
+      gap: 8px;
+      min-height: 0;
+      overflow: hidden
+    }
+
+    .videos[data-count] figure {
+      flex: 0 0 auto;
+      width: var(--tile-w, 100%);
+      height: var(--tile-h, auto);
+      max-width: none;
+      margin: 0;
+      aspect-ratio: auto
+    }
+
+    .videos[data-count] figure .tile-fallback .avatar {
+      width: clamp(34px, calc(var(--tile-h, 200px) * .34), 120px);
+      height: clamp(34px, calc(var(--tile-h, 200px) * .34), 120px);
+      font-size: clamp(16px, calc(var(--tile-h, 200px) * .14), 48px)
+    }
   </style>
 </head>
 
@@ -2448,6 +2514,7 @@
           <div class="call-device-slot" id="call-device-slot" hidden></div>
           <div class="status-row"><span class="live-dot"></span>
             <p id="status" role="status">Ready to join.</p>
+            <button id="enable-playback" class="secondary" type="button" hidden>Enable remote audio/video</button>
           </div>
         </section>
         <aside class="chat" id="chat-panel" hidden aria-label="Meeting chat">
@@ -2494,7 +2561,37 @@
     const chatSend = document.getElementById("chat-send");
     const chatLog = document.getElementById("chat-log");
     const enabled = { video: false, audio: false };
-    const iceServers = [{ urls: "stun:stun.l.google.com:19302" }];
+    // ICE servers. STUN alone only works when both peers sit behind friendly NATs. Across
+    // different networks (home Wi-Fi <-> mobile data, school/office firewalls) a TURN relay is
+    // required, otherwise everybody is "in the call" but no audio or video arrives.
+    // The TURN credentials come from the server (/api/ice) so the API token never reaches the browser.
+    const fallbackIceServers = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }];
+    let iceServers = fallbackIceServers;
+    let iceHasTurn = false;
+    // Open the page as /?relay=1 to force every call through TURN (a quick way to prove TURN works).
+    const iceTransportPolicy = new URLSearchParams(location.search).has("relay") ? "relay" : "all";
+    async function loadIceServers() {
+      iceServers = fallbackIceServers; iceHasTurn = false;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6000);
+      try {
+        const response = await fetch("/api/ice", { cache: "no-store", credentials: "same-origin", signal: controller.signal });
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        const data = await response.json();
+        const raw = Array.isArray(data) ? data : data.iceServers;
+        const list = (Array.isArray(raw) ? raw : raw ? [raw] : []).filter(s => s && s.urls);
+        // Keep only usable ICE URLs. Cloudflare recommends excluding port 53.
+        const normalized = list.map(s => ({ ...s, urls: [].concat(s.urls).filter(u => typeof u === "string" && /^(stun|turn|turns):/i.test(u) && !/:53(?:\?|$)/.test(u) && (!/^turns?:/i.test(u) || (s.username && s.credential))) })).filter(s => s.urls.length);
+        list.splice(0, list.length, ...normalized);
+        if (!list.length) throw new Error("empty ICE server list");
+        iceServers = [...list, ...fallbackIceServers];
+        iceHasTurn = list.some(s => s.username && s.credential && [].concat(s.urls).some(u => /^turns?:/i.test(u)));
+      } catch (error) {
+        console.warn("TURN credentials unavailable, using STUN only:", error);
+      } finally { clearTimeout(timer); }
+      console.info(iceHasTurn ? "[ICE] TURN credentials loaded (relay not yet verified)" : "[ICE] STUN only (no TURN configured)");
+      if (iceTransportPolicy === "relay" && !iceHasTurn) throw new Error("Relay-only test requires valid TURN credentials from /api/ice");
+    }
 
     let stream = null;
     let socket = null;
@@ -2587,6 +2684,7 @@
         for (const p of participants.values()) { const sender = p.peer?.getTransceivers().find(t => t.receiver.track.kind === kind)?.sender; if (sender) { await sender.replaceTrack(track); changed.push(sender); } }
         if (version !== generation || !stream) { track.stop(); return; }
         if (old) { stream.removeTrack(old); old.stop(); } stream.addTrack(track); selected[kind] = next;
+        await syncAllPeerTracks().catch(error => console.warn("[RTC] Peer track sync", error));
         updateLocalTile(); updatePreview(); refreshLocalMeter(); broadcastMedia(); await refreshDevices();
       } catch (err) { if (version === generation) { for (const sender of changed) try { await sender.replaceTrack(old || null); } catch { } selected[kind] = previous; select.value = previous; showError("Could not switch device. Check its availability and permissions."); } track?.stop(); }
       finally { mediaBusy = false; syncScreen(); }
@@ -2702,11 +2800,36 @@
     $("participants-close").addEventListener("click", () => { setParticipantsOpen(false); $("participants-toggle").focus(); });
     document.addEventListener("click", event => { if (!$("participants-panel").hidden && !$("participants-panel").contains(event.target) && !$("participants-toggle").contains(event.target)) setParticipantsOpen(false); });
     document.addEventListener("keydown", event => { if (event.key === "Escape" && !$("participants-panel").hidden) { setParticipantsOpen(false); $("participants-toggle").focus(); } });
+    // Google Meet-style grid: pick the column count that gives the largest tiles that still
+    // fit inside the stage, so tiles shrink automatically as more participants join.
+    function layoutTiles() {
+      const count = videos.children.length;
+      const width = videos.clientWidth, height = videos.clientHeight;
+      if (!count || width < 40 || height < 40) return;
+      const gap = parseFloat(getComputedStyle(videos).columnGap) || 8;
+      const ratios = width >= height ? [16 / 9] : [4 / 3, 1, 3 / 4];
+      let best = { w: 0, h: 0 };
+      for (const ratio of ratios) {
+        for (let cols = 1; cols <= count; cols++) {
+          const rows = Math.ceil(count / cols);
+          let w = (width - gap * (cols - 1)) / cols;
+          let h = w / ratio;
+          const maxH = (height - gap * (rows - 1)) / rows;
+          if (h > maxH) { h = maxH; w = h * ratio; }
+          if (w * h > best.w * best.h) best = { w, h };
+        }
+      }
+      videos.style.setProperty("--tile-w", Math.floor(best.w) + "px");
+      videos.style.setProperty("--tile-h", Math.floor(best.h) + "px");
+    }
+    let layoutFrame = 0;
+    new ResizeObserver(() => { cancelAnimationFrame(layoutFrame); layoutFrame = requestAnimationFrame(layoutTiles); }).observe(videos);
     function syncRoom() {
       const count = participants.size + (selfId !== null ? 1 : 0);
       document.getElementById("participant-count").textContent = `${count} participant${count === 1 ? "" : "s"}`;
       if (!$("participants-panel").hidden) renderParticipants();
       videos.dataset.count = String(Math.min(8, Math.max(1, participants.size + 1)));
+      layoutTiles();
       app.classList.toggle("in-call", selfId !== null);
       document.getElementById("header-status").textContent = selfId !== null ? "In meeting" : "Ready to connect";
       if (selfId !== null && !callStarted) callStarted = Date.now();
@@ -2748,8 +2871,25 @@
       const incoming = participant.video.srcObject;
       const hasVideo = !!incoming?.getVideoTracks().some(t => !t.muted && t.readyState === "live");
       const hasAudio = !!incoming?.getAudioTracks().some(t => !t.muted && t.readyState === "live");
-      updateTile(participant.tile, hasVideo && participant.media?.video !== false, hasAudio && participant.media?.audio !== false, participant.media?.video === false ? "Camera off" : "Waiting for video");
+      const videoOn = hasVideo && participant.media?.video !== false;
+      const micOn = participant.media?.audio ?? hasAudio;
+      const fallback = participant.media?.video === false ? "Camera off" : participant.peer?.connectionState === "failed" ? "Connection failed" : "Waiting for video";
+      updateTile(participant.tile, videoOn, micOn, fallback);
+      if (micOn && !hasAudio) participant.tile.querySelector(".tile-mic")?.setAttribute("aria-label", "Microphone on; waiting for audio");
     }
+    function updatePlaybackButton() {
+      $("enable-playback").hidden = ![...participants.values()].some(p => p.playbackBlocked);
+    }
+    async function playRemote(p) {
+      if (!p.video.srcObject || !participants.has(p.id)) return;
+      try { p.video.muted = false; p.video.volume = 1; await p.video.play(); p.playbackBlocked = false; }
+      catch (error) { if (error.name === "NotAllowedError") p.playbackBlocked = true; console.warn("[RTC] Remote playback", p.id, error.name); }
+      updatePlaybackButton();
+    }
+    $("enable-playback").addEventListener("click", () => {
+      ensureSoundContext();
+      for (const p of participants.values()) playRemote(p);
+    });
     function ensureSoundContext() {
       try { const Audio = window.AudioContext || window.webkitAudioContext; if (Audio && !soundContext) soundContext = new Audio(); if (soundContext?.state === "suspended") soundContext.resume().catch(() => { }); } catch { }
     }
@@ -2829,6 +2969,9 @@
       const participant = participants.get(id);
       if (!participant) return;
       participants.delete(id);
+      clearTimeout(participant.retryTimer); clearTimeout(participant.disconnectTimer);
+      participant.video.srcObject = null;
+      updatePlaybackButton();
       const current = participant.peer;
       participant.peer = null;
       if (current) current.close();
@@ -2843,6 +2986,8 @@
       const video = document.createElement("video");
       video.autoplay = true;
       video.playsInline = true;
+      video.muted = false;
+      video.volume = 1;
       safeVideo(video); applyOutput(video);
       const caption = document.createElement("figcaption");
       caption.className = "person";
@@ -2909,40 +3054,164 @@
       if (!socket || socket.readyState !== WebSocket.OPEN) throw new Error("Signaling disconnected");
       socket.send(JSON.stringify(data));
     }
+    // Keep SDP, ICE and booleans opaque to the BSL JSON parser. Only the
+    // browsers serialize/deserialize the actual WebRTC signaling data.
+    function encodeSignal(data) {
+      return btoa(Array.from(new TextEncoder().encode(JSON.stringify(data)), b => String.fromCharCode(b)).join(""));
+    }
+    function decodeSignal(payload) {
+      return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(payload), c => c.charCodeAt(0))));
+    }
     function sendSignal(id, data) {
-      send({ kind: "signal", target: id, data });
+      const payload = encodeSignal(data);
+      send({ kind: "signal", target: Number(id), signalType: data.type, payload });
+      console.debug("[signal] sent", data.type, "to", id, "bytes", payload.length);
+    }
+    function liveTrack(kind) {
+      return stream?.getTracks().find(t => t.kind === kind && t.readyState === "live") || null;
+    }
+    async function syncPeerTracks(pc) {
+      for (const transceiver of pc.getTransceivers()) {
+        const track = liveTrack(transceiver.receiver.track.kind);
+        if (transceiver.sender.track !== track) await transceiver.sender.replaceTrack(track);
+      }
+    }
+    async function syncAllPeerTracks() {
+      for (const p of participants.values()) {
+        const pc = p.peer;
+        if (!pc || pc.signalingState === "closed") continue;
+        try { await syncPeerTracks(pc); }
+        catch (error) { if (p.peer === pc && pc.signalingState !== "closed") console.warn("[RTC] Peer track sync", p.id, error); }
+      }
+    }
+    function sendDescription(p, pc, type) {
+      sendSignal(p.id, { type, negotiation: p.negotiation, description: pc.localDescription.toJSON() });
+      pc.descriptionSent = true;
+      for (const candidate of pc.outgoingCandidates.splice(0)) sendSignal(p.id, { type: "candidate", negotiation: p.negotiation, candidate });
+    }
+    async function addRemoteCandidate(pc, candidate) {
+      try { await pc.addIceCandidate(candidate); }
+      catch (error) { console.warn("[ICE] Candidate rejected", error.name, error.message); }
+    }
+    async function flushCandidates(p, pc) {
+      const queued = p.candidates.splice(0);
+      for (const item of queued) if (item.negotiation === p.negotiation) await addRemoteCandidate(pc, item.candidate);
+    }
+    window.linkroomDebug = async function () {
+      const rows = [];
+      for (const p of participants.values()) {
+        const pc = p.peer;
+        const stats = pc ? await pc.getStats() : null;
+        const row = { peer: p.id, connection: pc?.connectionState || "no peer", ice: pc?.iceConnectionState || "none", signaling: pc?.signalingState || "none", route: pc ? await describeRoute(pc) : "", remoteCamera: p.media?.video, remoteMic: p.media?.audio, playbackBlocked: !!p.playbackBlocked };
+        for (const kind of ["audio", "video"]) {
+          const tr = pc?.getTransceivers().find(t => t.receiver.track.kind === kind);
+          row[kind + "Sender"] = tr?.sender.track ? `${tr.sender.track.readyState}/${tr.sender.track.enabled}` : "none";
+          row[kind + "Receiver"] = tr?.receiver.track ? `${tr.receiver.track.readyState}/${tr.receiver.track.muted ? "muted" : "unmuted"}` : "none";
+          row[kind + "Direction"] = tr?.currentDirection || "none";
+          row[kind + "BytesIn"] = 0; row[kind + "BytesOut"] = 0;
+          stats?.forEach(r => { if ((r.kind || r.mediaType) === kind) { if (r.type === "inbound-rtp") row[kind + "BytesIn"] += r.bytesReceived || 0; if (r.type === "outbound-rtp") row[kind + "BytesOut"] += r.bytesSent || 0; } });
+        }
+        rows.push(row);
+      }
+      console.info("[RTC] local tracks", stream?.getTracks().map(t => ({ kind: t.kind, enabled: t.enabled, state: t.readyState })) || [], "TURN credentials loaded:", iceHasTurn, "policy:", iceTransportPolicy);
+      console.table(rows);
+      return rows;
+    };
+    async function describeRoute(pc) {
+      try {
+        const stats = await pc.getStats();
+        const local = {};
+        stats.forEach(r => { if (r.type === "local-candidate") local[r.id] = r.candidateType; });
+        let route = "";
+        stats.forEach(r => { if (r.type === "candidate-pair" && r.nominated && r.state === "succeeded") route = local[r.localCandidateId] || ""; });
+        return route === "relay" ? "relayed through TURN" : route ? "direct" : "";
+      } catch { return ""; }
+    }
+    // Rebuild a broken connection from scratch. The side that originally offered does it, the other
+    // side answers the new offer with a fresh peer connection, so no extra signaling is needed.
+    function scheduleRetry(participant, current, delay) {
+      if (!participant.offerer || participant.retryTimer) return;
+      if ((participant.retries = (participant.retries || 0) + 1) > 3) return;
+      participant.retryTimer = setTimeout(async () => {
+        participant.retryTimer = null;
+        if (participant.peer !== current || !participants.has(participant.id) || current.connectionState === "connected") return;
+        try { await startOffer(participant, generation); } catch (error) { console.error("Reconnect failed:", error); }
+      }, delay);
+    }
+    async function startOffer(participant, myGeneration) {
+      participant.offerer = true;
+      participant.negotiation = crypto.randomUUID();
+      participant.candidates = [];
+      const current = createPeer(participant);
+      const offer = await current.createOffer();
+      if (myGeneration !== generation || participant.peer !== current || !participants.has(participant.id)) return;
+      await current.setLocalDescription(offer);
+      if (myGeneration === generation && participant.peer === current && participants.has(participant.id)) {
+        sendDescription(participant, current, "offer");
+      }
     }
     function createPeer(participant, answering = false) {
-      const current = new RTCPeerConnection({ iceServers });
+      const previous = participant.peer;
+      const current = new RTCPeerConnection({ iceServers, iceTransportPolicy });
+      current.descriptionSent = false;
+      current.outgoingCandidates = [];
       const incoming = new MediaStream();
       participant.peer = current;
+      if (previous) try { previous.close(); } catch { }
+      participant.video.srcObject = null;
+      refreshRemoteTile(participant);
       if (!answering) {
         for (const kind of ["audio", "video"]) {
-          const track = stream.getTracks().find(item => item.kind === kind);
+          const track = liveTrack(kind);
           current.addTransceiver(track || kind, { direction: "sendrecv", streams: [stream] });
         }
       }
       current.onicecandidate = event => {
         if (participant.peer === current && event.candidate && socket && socket.readyState === WebSocket.OPEN) {
-          sendSignal(participant.id, { type: "candidate", candidate: event.candidate });
+          const candidate = event.candidate.toJSON();
+          console.debug("[ICE] local candidate", participant.id, event.candidate.type);
+          if (current.descriptionSent) sendSignal(participant.id, { type: "candidate", negotiation: participant.negotiation, candidate });
+          else current.outgoingCandidates.push(candidate);
         }
       };
+      current.oniceconnectionstatechange = () => console.info("[ICE]", participant.id, current.iceConnectionState);
+      current.onsignalingstatechange = () => console.debug("[RTC] signaling", participant.id, current.signalingState);
+      current.onicecandidateerror = event => console.warn("[ICE] candidate error", event.errorCode, event.errorText);
       current.ontrack = event => {
         if (participant.peer === current) {
-          incoming.addTrack(event.track);
+          console.info("[RTC] remote track", participant.id, event.track.kind);
+          if (!incoming.getTracks().includes(event.track)) incoming.addTrack(event.track);
           if (participant.video.srcObject !== incoming) participant.video.srcObject = incoming;
+          playRemote(participant);
           refreshRemoteTile(participant);
           event.track.addEventListener("mute", () => refreshRemoteTile(participant));
-          event.track.addEventListener("unmute", () => refreshRemoteTile(participant));
+          event.track.addEventListener("unmute", () => { if (participant.peer === current) { refreshRemoteTile(participant); playRemote(participant); } });
           event.track.addEventListener("ended", () => refreshRemoteTile(participant));
           meter(participant.tile, incoming, () => participant.media?.audio !== false && incoming.getAudioTracks().some(t => !t.muted && t.readyState === "live"));
         }
       };
       current.onconnectionstatechange = () => {
         if (participant.peer !== current) return;
-        if (current.connectionState === "connected") { setStatus(`${participants.size + 1} participant(s) in the call.`); broadcastMedia(participant.id); }
-        if (current.connectionState === "failed") setStatus(`Connection to ${participant.user.name} failed. A TURN server may be required.`);
-        if (current.connectionState === "disconnected") setStatus("Connection interrupted.");
+        clearTimeout(participant.disconnectTimer);
+        console.info("[RTC] connection", participant.id, current.connectionState);
+        refreshRemoteTile(participant);
+        if (current.connectionState === "connected") {
+          participant.retries = 0;
+          syncPeerTracks(current).catch(error => console.error("[RTC] Track sync failed", error));
+          playRemote(participant);
+          setStatus(`${participants.size + 1} participant(s) in the call.`); broadcastMedia(participant.id);
+          describeRoute(current).then(route => {
+            if (route && participant.peer === current) { participant.route = route; console.info(`Connection to ${participant.user.name}: ${route}`); setStatus(`${participants.size + 1} participant(s) in the call. ${participant.user.name}: ${route}.`); }
+          });
+        }
+        if (current.connectionState === "failed") {
+          setStatus(iceHasTurn ? `Connection to ${participant.user.name} failed. Retrying…` : `Connection to ${participant.user.name} failed. No TURN relay is configured on the server.`);
+          scheduleRetry(participant, current, 800);
+        }
+        if (current.connectionState === "disconnected") {
+          setStatus("Connection interrupted.");
+          participant.disconnectTimer = setTimeout(() => { if (participant.peer === current && current.connectionState !== "connected") scheduleRetry(participant, current, 0); }, 5000);
+        }
       };
       return current;
     }
@@ -2970,13 +3239,7 @@
         const participant = addParticipant(message.id, message.user);
         broadcastMedia(participant.id);
         if (message.kind !== "existing") return;
-        const current = createPeer(participant);
-        const offer = await current.createOffer();
-        if (myGeneration !== generation || participant.peer !== current || !participants.has(message.id)) return;
-        await current.setLocalDescription(offer);
-        if (myGeneration === generation && participant.peer === current && participants.has(message.id)) {
-          sendSignal(message.id, { type: "offer", description: current.localDescription });
-        }
+        await startOffer(participant, myGeneration);
         return;
       }
       if (message.kind === "chat") {
@@ -2986,8 +3249,10 @@
       }
       if (message.kind !== "signal") return;
       const participant = participants.get(message.from);
-      if (!participant || !message.data) return;
-      const data = message.data;
+      if (!participant || typeof message.payload !== "string") return;
+      const data = decodeSignal(message.payload);
+      if (data.type !== message.signalType) return;
+      console.debug("[signal] received", data.type, "from", message.from);
       if (data.type === "reaction") { displayReaction(participant.tile, data.value); return; }
       if (data.type === "media") {
         participant.media = { video: data.video === true, audio: data.audio === true };
@@ -2995,6 +3260,9 @@
         return;
       }
       if (data.type === "offer") {
+        if (typeof data.negotiation !== "string") return;
+        participant.negotiation = data.negotiation;
+        participant.offerer = false;
         const current = createPeer(participant, true);
         await current.setRemoteDescription(data.description);
         if (myGeneration !== generation || participant.peer !== current || !participants.has(message.from)) return;
@@ -3002,25 +3270,28 @@
           const kind = transceiver.receiver.track.kind;
           transceiver.direction = "sendrecv";
           transceiver.sender.setStreams(stream);
-          const track = stream.getTracks().find(item => item.kind === kind);
-          if (track) await transceiver.sender.replaceTrack(track);
+          const track = liveTrack(kind);
+          await transceiver.sender.replaceTrack(track);
         }
-        for (const candidate of participant.candidates) await current.addIceCandidate(candidate);
-        participant.candidates = [];
+        await flushCandidates(participant, current);
         const answer = await current.createAnswer();
         await current.setLocalDescription(answer);
         if (myGeneration === generation && participant.peer === current && participants.has(message.from)) {
-          sendSignal(message.from, { type: "answer", description: current.localDescription });
+          sendDescription(participant, current, "answer");
+          broadcastMedia(participant.id);
         }
-      } else if (data.type === "answer" && participant.peer) {
+      } else if (data.type === "answer" && participant.peer && data.negotiation === participant.negotiation && participant.peer.signalingState === "have-local-offer") {
         const current = participant.peer;
         await current.setRemoteDescription(data.description);
         if (myGeneration !== generation || participant.peer !== current || !participants.has(message.from)) return;
-        for (const candidate of participant.candidates) await current.addIceCandidate(candidate);
-        participant.candidates = [];
-      } else if (data.type === "candidate") {
-        if (participant.peer && participant.peer.remoteDescription) await participant.peer.addIceCandidate(data.candidate);
-        else participant.candidates.push(data.candidate);
+        await flushCandidates(participant, current);
+        await syncPeerTracks(current);
+        broadcastMedia(participant.id);
+      } else if (data.type === "candidate" && data.candidate && typeof data.negotiation === "string") {
+        if (participant.peer && participant.peer.remoteDescription && data.negotiation === participant.negotiation) await addRemoteCandidate(participant.peer, data.candidate);
+        else if (!participant.peer || data.negotiation === participant.negotiation) {
+          if (participant.candidates.length < 256) participant.candidates.push(data);
+        }
       }
     }
     join.addEventListener("click", async () => {
@@ -3033,6 +3304,8 @@
       const myGeneration = ++generation;
       setStatus("Preparing your call...");
       try {
+        await loadIceServers();
+        if (myGeneration !== generation) return;
         const acquired = stream || new MediaStream();
         if (myGeneration !== generation) {
           acquired.getTracks().forEach(track => track.stop());
@@ -3045,10 +3318,11 @@
         audioToggle.disabled = false;
         socket = new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/signal`);
         socket.onopen = () => setStatus("Connected to signaling server...");
+        messages = Promise.resolve();
         socket.onmessage = event => {
           messages = messages.then(() => handleMessage(event.data, myGeneration)).catch(error => {
             console.error("WebRTC signaling error:", error);
-            if (myGeneration === generation) cleanup("Signaling failed. Please join again.");
+            if (myGeneration === generation) setStatus(`Signaling error: ${error.name}. See browser console; rejoin if needed.`);
           });
         };
         socket.onerror = () => setStatus("Could not connect to the signaling server.");
@@ -3073,7 +3347,8 @@
       try {
         if (!stream) stream = new MediaStream();
         if (stream) {
-          let track = stream.getTracks().find(item => item.kind === kind);
+          let track = liveTrack(kind);
+          for (const ended of stream.getTracks().filter(t => t.kind === kind && t.readyState === "ended")) stream.removeTrack(ended);
           if (desired && !track) {
             const acquired = await navigator.mediaDevices.getUserMedia({ [kind]: constraint(kind) });
             if (myGeneration !== generation || !stream) {
@@ -3092,6 +3367,7 @@
             if (myGeneration !== generation) return;
           }
           if (track) track.enabled = desired;
+          await syncAllPeerTracks();
         }
         enabled[kind] = desired;
         button.setAttribute("aria-pressed", String(desired));
