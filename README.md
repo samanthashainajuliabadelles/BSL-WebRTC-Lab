@@ -17,6 +17,33 @@ The deployment is intended for a controlled laboratory demonstration through Git
 - **Live application:** [Insert current Codespaces HTTPS URL, if still active]
 - **Full-group video demonstration:** [Insert viewable recording URL]
 
+## TURN setup (fixes "we are in the call but cannot see or hear each other")
+
+Everyone appears in the participant list because that part runs over the WebSocket. Audio and video travel over a separate peer-to-peer WebRTC connection, and from different networks (home Wi-Fi, mobile data, school or office firewalls) that connection usually cannot be opened with STUN alone. A TURN server relays the media when a direct path is impossible.
+
+This project uses **Cloudflare Realtime TURN**. You need the *TURN key ID* and the *TURN key API token* from the Cloudflare dashboard (Realtime > TURN Server).
+
+1. Make sure Node.js 18 or newer is installed (`node -v`).
+2. From the project folder run the generator with your two values.
+
+   macOS / Linux:
+
+   ```bash
+   TURN_KEY_ID=your_key_id TURN_KEY_API_TOKEN=your_api_token node scripts/generate-turn.js
+   ```
+
+   Windows PowerShell:
+
+   ```powershell
+   $env:TURN_KEY_ID="your_key_id"; $env:TURN_KEY_API_TOKEN="your_api_token"; node scripts/generate-turn.js
+   ```
+
+3. The script asks Cloudflare for temporary credentials (valid 24 hours by default, change with `--ttl 172800`) and writes them to `turn.bzg`. Your key ID and API token are never saved and never reach the browser.
+4. Restart the server (`npm start`). Everyone must refresh the page and rejoin.
+5. Re-run step 2 when the credentials expire, and before each session if in doubt. Do not commit `turn.bzg` after generating it.
+
+**Checking that it works.** Every browser console prints `ICE: TURN relay available` after you join, and the meeting status line shows `direct` or `relayed through TURN` for each connection. To prove the relay works, have everyone open the site as `https://your-address/?relay=1`. This forces all media through TURN; if you can see and hear each other, TURN is working. If you see `STUN only (no TURN configured)`, `turn.bzg` is still the placeholder or the server was not restarted.
+
 ## 2. Group Members and Individual Contributions
 
 | Full name | GitHub username |
@@ -496,7 +523,7 @@ Emoji reactions available in call.
 
 ## 13. Limitations and Future Improvements
 
-- WebRTC peer connectivity depends on browser permissions and network conditions. The current STUN-based setup may require a properly configured TURN relay on restrictive networks.
+- WebRTC peer connectivity depends on browser permissions and network conditions. Restrictive networks need the TURN relay described in the TURN setup section; without it only STUN is used.
 - Codespaces port forwarding is a development/demo environment; the URL and availability depend on the running Codespace and its settings.
 - Audio-output selection depends on browser support and system permission.
 - The current chat implementation does not provide durable message history.
