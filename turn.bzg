@@ -1,0 +1,3 @@
+// TURN relay credentials. This placeholder means "no TURN configured" (STUN only).
+// Run `node scripts/generate-turn.js` to fill it in. See README section "TURN setup".
+var turnIceServers = "";
