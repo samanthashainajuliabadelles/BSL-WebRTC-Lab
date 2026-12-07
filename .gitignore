@@ -3,6 +3,7 @@ config.bzg
 .env
 .env.*
 client_secret*.json
+turn.bzg
 
 # SSL/TLS certificates and private keys
 cert/
@@ -18,3 +19,11 @@ Thumbs.db
 
 # Temporary files
 *.log
+
+# Installer packages
+*.deb
+
+# Dependencies and cache
+node_modules/
+__pycache__/
+*.pyc
