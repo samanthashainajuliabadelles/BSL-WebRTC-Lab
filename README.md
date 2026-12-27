@@ -44,16 +44,16 @@ This project uses **Cloudflare Realtime TURN**. You need the *TURN key ID* and t
 
 **Checking that it works.** Every browser console prints `ICE: TURN relay available` after you join, and the meeting status line shows `direct` or `relayed through TURN` for each connection. To prove the relay works, have everyone open the site as `https://your-address/?relay=1`. This forces all media through TURN; if you can see and hear each other, TURN is working. If you see `STUN only (no TURN configured)`, `turn.bzg` is still the placeholder or the server was not restarted.
 
-## 2. Group Members and Individual Contributions
+## 2. Group Members
 
-| Full name | GitHub username |
-| --- | --- |
-| Samantha Shaina Julia Badelles | samanthashainajuliabadelles | 
-| Juko Francisco | [Username] |
-| Kylle Gabrielle Lemery | [Username] |
-| Jove Mariel Tomaroy | [Username] | 
-| Lady Antonia Tugahan | [Username] |
-| Dean Apryll Villaver | [Username] |
+| Full name | 
+| --- | 
+| Samantha Shaina Julia Badelles | 
+| Juko Francisco | 
+| Kylle Gabrielle Lemery | 
+| Jove Mariel Tomaroy | 
+| Lady Antonia Tugahan | 
+| Dean Apryll Villaver |
 
 <!-- Add a sixth row only if using an existing project team permitted by the manual. Remove unused rows. Each member must have genuine commits or pull requests. -->
 
@@ -455,37 +455,20 @@ This is the Pre-Join Lobby with participants list shown and device selection fea
 
 ### E06 — Full-Group Video Call
 
-The full group video call meeting in Link Room.
+The full group video call meeting in Link Room showing the controls panel (camera, mic, react emoji picker, devices selector for camera and microphone, and leave call button) and the participants in the call.
 
-![E06 — Full group meeting](screenshots/E06_Group_Video_Call.png)
+![E06 — Full group meeting](screenshots/E06a_Group_Video_Call.jpeg)
+![E06 — Full group meeting](screenshots/E06b_Group_Video_Call.jpeg)
 
-### E07 — Real-Time Chat
+### E07 — Real-Time Chat and Emoji Reactions
 
-Everyone exchanged messages in the chat box.
+Everyone exchanged messages in the chat box and used available emoji reactions in call.
 
-![E07 — Real-time chat](screenshots/E07_Real_Time_Chat.png)
+![E07 — Real-time chat](screenshots/E07_Real_Time_Chat_and_Emoji_Reaction.jpeg)
 
-### E08 — Live Participant Panel
+### E08 — WebSocket Heartbeat Verification
 
-The participants panel showing the participants in the call.
-
-![E08 — Participant panel](screenshots/E08_Participant_Panel.png)
-
-### E09 — Controls
-
-The controls panel showing camera, microphone toggles, a react emoji picker, devices selector, and leave call button.
-
-![E09 — Media controls](screenshots/E09_Media_Controls.png)
-
-### E10 — Emoji Reactions
-
-Emoji reactions available in call.
-
-![E10 — Emoji reactions](screenshots/E10_Reactions.png)
-
-### E11 — WebSocket Heartbeat Verification
-
-![E11 — WebSocket heartbeat verification](screenshots/E11_WebSocket_Heartbeat.png)
+![E08 — WebSocket heartbeat verification](screenshots/E08_WebSocket_Heartbeat.png)
 
 ## 11. Functional Testing Results
 
