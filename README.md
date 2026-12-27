@@ -13,8 +13,8 @@ To address intermittent meeting disconnections, a WebSocket heartbeat is include
 
 The deployment is intended for a controlled laboratory demonstration through GitHub Codespaces, with HTTPS provided by its forwarding proxy.
 
-- **Repository:** [[Insert your group repository URL](https://github.com/samanthashainajuliabadelles/BSL-WebRTC-Lab.git)]
-- **Full-group video demonstration:** [\[Insert viewable recording URL\]](https://drive.google.com/file/d/1qWR5m6f-_qEeZTNzd3bzDWWp0Fq1OuIO/view?usp=drivesdk)
+- **Repository:** https://github.com/samanthashainajuliabadelles/BSL-WebRTC-Lab.git
+- **Full-group video demonstration:** https://drive.google.com/file/d/1qWR5m6f-_qEeZTNzd3bzDWWp0Fq1OuIO/view?usp=drivesdk
 
 ## TURN setup (fixes "we are in the call but cannot see or hear each other")
 
